@@ -67,17 +67,96 @@ function pl(k,w){return k+' '+w+(k===1?'':'s');}
 function ago(ts){if(!ts)return 'never';var d=Math.floor((Date.now()-ts)/864e5);return d<=0?'today':d===1?'yesterday':d+' days ago';}
 
 /* ---------- saving (on this device) ---------- */
+function persistLocal(){try{localStorage.setItem(LS_KEY,JSON.stringify(S));saveErr=false;}catch(e){saveErr=true;}}
 function commit(){
   S.savedAt=Date.now();
-  try{localStorage.setItem(LS_KEY,JSON.stringify(S));saveErr=false;}catch(e){saveErr=true;}
+  persistLocal();
   if(!askedPersist&&navigator.storage&&navigator.storage.persist){askedPersist=true;navigator.storage.persist().catch(function(){});}
+  schedulePush();
   renderStatus();
 }
 function renderStatus(){
   var el=document.getElementById('status'); if(!el)return;
-  if(saveErr||!storageOK){el.className='pill err';el.textContent='Can’t save on this device';}
-  else{el.className='pill';el.textContent='Saved on this phone';}
+  var t='Saved on this phone',cls='pill';
+  if(saveErr||!storageOK){t='Can’t save on this device';cls+=' err';}
+  else if(CLOUD&&!auth){t='Not signed in';cls+=' dirty';}
+  else if(CLOUD){
+    if(sync.state==='syncing'||sync.state==='pending')t='Syncing…';
+    else if(sync.state==='ok')t='Synced';
+    else if(sync.state==='offline')t='Offline · saved on phone';
+    else if(sync.state==='error'){t='Sync failed · retry';cls+=' err';}
+    else t='Saved on this phone';
+  }
+  el.className=cls; el.textContent=t;
 }
+
+/* ---------- cloud sync (Supabase) ---------- */
+var CFG=window.WL_CONFIG||{}, CLOUD=!!(CFG.supabaseUrl&&CFG.supabaseKey);
+var AUTH_KEY='workout-log-auth-v1', auth=null, sync={state:'off',at:0,timer:null,busy:false,again:false};
+try{auth=JSON.parse(localStorage.getItem(AUTH_KEY)||'null');}catch(e){}
+if(!CLOUD)auth=null;
+function saveAuth(){try{if(auth)localStorage.setItem(AUTH_KEY,JSON.stringify(auth));else localStorage.removeItem(AUTH_KEY);}catch(e){}}
+function sbUrl(p){return String(CFG.supabaseUrl).replace(/\/+$/,'')+p;}
+function httpErr(r,j,t){var e=new Error((j&&(j.error_description||j.msg||j.message||j.error))||t||('HTTP '+r.status));e.status=r.status;return e;}
+function authReq(grant,body){
+  return fetch(sbUrl('/auth/v1/token?grant_type='+grant),{method:'POST',headers:{'apikey':CFG.supabaseKey,'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.text().then(function(t){var j=null;try{j=t?JSON.parse(t):null;}catch(e){}if(!r.ok)throw httpErr(r,j,t);return j;});});
+}
+function takeSession(j){auth={access:j.access_token,refresh:j.refresh_token,exp:Date.now()+((j.expires_in||3600)-60)*1000,uid:(j.user&&j.user.id)||(auth&&auth.uid),email:(j.user&&j.user.email)||(auth&&auth.email)};saveAuth();}
+function token(force){
+  if(!auth)return Promise.reject(new Error('signed out'));
+  if(!force&&Date.now()<auth.exp)return Promise.resolve(auth.access);
+  return authReq('refresh_token',{refresh_token:auth.refresh}).then(function(j){takeSession(j);return auth.access;},function(err){
+    if(err.status===400||err.status===401){auth=null;saveAuth();sync.state='off';render();showToast('Please sign in again to keep syncing.',null);}
+    throw err;
+  });
+}
+function api(method,path,body,extra,retried){
+  return token(retried===false).then(function(t){
+    var h={'apikey':CFG.supabaseKey,'Authorization':'Bearer '+t,'Content-Type':'application/json'};
+    for(var k in (extra||{}))h[k]=extra[k];
+    return fetch(sbUrl(path),{method:method,headers:h,body:body?JSON.stringify(body):undefined});
+  }).then(function(r){
+    if(r.status===401&&!retried&&auth)return api(method,path,body,extra,false);
+    return r.text().then(function(t){var j=null;try{j=t?JSON.parse(t):null;}catch(e){}if(!r.ok)throw httpErr(r,j,t);return j;});
+  });
+}
+function pullCloud(){return api('GET','/rest/v1/workout_logs?select=data&user_id=eq.'+encodeURIComponent(auth.uid)).then(function(rows){return rows&&rows[0]?rows[0].data:null;});}
+function pushCloud(){return api('POST','/rest/v1/workout_logs',{user_id:auth.uid,data:S,updated_at:new Date().toISOString()},{'Prefer':'resolution=merge-duplicates,return=minimal'});}
+function editing(){var ae=document.activeElement;return !!(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&root.contains(ae));}
+function setSync(st){sync.state=st;if(st==='ok')sync.at=Date.now();renderStatus();}
+function syncNow(){
+  if(!CLOUD||!auth)return Promise.resolve();
+  clearTimeout(sync.timer);
+  if(navigator.onLine===false){setSync('offline');return Promise.resolve();}
+  if(sync.busy){sync.again=true;return Promise.resolve();}
+  sync.busy=true; setSync('syncing');
+  return pullCloud().then(function(raw){
+    var cloud=normalize(raw), cs=cloud?(cloud.savedAt||0):-1, ls=S.savedAt||0;
+    if(cloud&&cs>ls){
+      if(editing()||dragging){sync.again=true;return;}
+      if(!cloud.lastBackup)cloud.lastBackup=S.lastBackup;
+      S=cloud; persistLocal(); if(ui.sid&&!cur()){ui.view='list';ui.sid=null;} render();
+    }else if(!cloud||ls>cs){return pushCloud();}
+  }).then(function(){setSync(sync.again?'pending':'ok');},function(err){setSync(navigator.onLine===false||!err.status?'offline':'error');try{console.warn('sync failed',err);}catch(e){}})
+  .then(function(){sync.busy=false;if(sync.again){sync.again=false;sync.timer=setTimeout(syncNow,1500);}});
+}
+function schedulePush(){if(!CLOUD||!auth)return;clearTimeout(sync.timer);sync.state='pending';sync.timer=setTimeout(syncNow,1500);}
+function doSignIn(fm){
+  var em=fm.querySelector('#f-email').value.trim(), pw=fm.querySelector('#f-pass').value, btn=fm.querySelector('button');
+  if(!em||!pw)return;
+  btn.disabled=true; btn.textContent='Signing in…';
+  authReq('password',{email:em,password:pw}).then(function(j){
+    takeSession(j); render(); showToast('Signed in. Syncing your log…',null); return syncNow();
+  },function(err){
+    btn.disabled=false; btn.textContent='Sign in';
+    showToast(err.status===400?'Wrong email or password.':!err.status?'Couldn’t reach the server. Check your connection.':'Couldn’t sign in: '+err.message,null);
+  });
+}
+function signOut(){auth=null;saveAuth();clearTimeout(sync.timer);sync.state='off';render();showToast('Signed out. Your log stays on this phone.',null);}
+document.addEventListener('visibilitychange',function(){if(!auth)return;if(document.visibilityState==='visible')syncNow();else if(sync.state==='pending')syncNow();});
+window.addEventListener('online',function(){if(auth)syncNow();});
+window.addEventListener('offline',function(){if(auth)setSync('offline');});
 
 /* ---------- files: excel, backup, restore ---------- */
 function dlLink(blob,filename){var url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(url);a.remove();},4000);return 'downloaded';}
@@ -184,14 +263,14 @@ window.addEventListener('hashchange',function(){readHash();render();});
 
 /* ---------- views ---------- */
 function header(){
-  return '<header class="top"><div class="top-in"><div class="brand"><h1>Workout <span>Log</span></h1><span id="status" class="pill"></span></div>'+
+  return '<header class="top"><div class="top-in"><div class="brand"><h1>Workout <span>Log</span></h1><button type="button" id="status" class="pill" data-act="syncTap"></button></div>'+
   '<nav class="tabs" aria-label="Sections"><button type="button" class="tab '+(ui.view==='list'||ui.view==='session'?'on':'')+'" data-act="home">Workouts</button><button type="button" class="tab '+(ui.view==='body'?'on':'')+'" data-act="body">Body</button><button type="button" class="tab '+(ui.view==='machines'?'on':'')+'" data-act="machines">Machines</button></nav></div></header>';
 }
 function viewList(){
   var t=today(), ws=weekStart(t), wk=S.sessions.filter(function(s){return s.date>=ws&&s.date<=t;});
   var ws2={sets:0,vol:0}; wk.forEach(function(s){var x=stats(s);ws2.sets+=x.sets;ws2.vol+=x.vol;});
   var h='';
-  if(S.sessions.length&&(!S.lastBackup||Date.now()-S.lastBackup>14*864e5))h+='<div class="nudge"><span>Your log is saved only on this phone. Last backup: '+esc(ago(S.lastBackup))+'.</span><button type="button" class="btn secondary" data-act="backup">Back up</button></div>';
+  if(!auth&&S.sessions.length&&(!S.lastBackup||Date.now()-S.lastBackup>14*864e5))h+='<div class="nudge"><span>Your log is saved only on this phone. Last backup: '+esc(ago(S.lastBackup))+'.</span><button type="button" class="btn secondary" data-act="backup">Back up</button></div>';
   h+='<section><h2 class="h">Start a workout</h2><p class="hint">Logs today, '+esc(fmtLong(t))+'. You can change the date inside.</p><div class="split-btns">';
   S.splits.forEach(function(sp,i){h+='<button type="button" class="split-btn" style="--c:var(--s'+(i%4+1)+')" data-act="new" data-split="'+esc(sp.id)+'"><span class="plus">+</span><b>'+esc(sp.name)+'</b><small>'+pl(sp.machines.length,'machine')+'</small></button>';});
   h+='</div></section>';
@@ -273,7 +352,13 @@ function viewMachines(){
     h+='<form class="addrow" data-form="addMachine" data-spid="'+esc(sp.id)+'"><input id="f-am-'+esc(sp.id)+'" class="field" placeholder="Add a machine" aria-label="Add a machine to '+esc(sp.name)+'" autocomplete="off"><button class="btn" type="submit">Add</button></form></section>';
   });
   h+='<section class="card"><h3 class="h">New split</h3><form class="addrow" data-form="addSplit"><input id="f-newsplit" class="field" placeholder="e.g. Full body" aria-label="New split name" autocomplete="off"><button class="btn" type="submit">Add split</button></form></section>';
-  h+='<section class="card" id="your-data"><h3 class="h">Your data</h3><p class="hint">Your workouts and measurements are saved only on this phone. Keep a backup file in Files or iCloud Drive so nothing is lost if you delete the app or change phones. Last backup: '+esc(ago(S.lastBackup))+'.</p><div class="datarow"><button type="button" class="btn" data-act="backup">↓ Back up</button><button type="button" class="btn secondary" data-act="restore">Restore from backup</button></div></section>';
+  if(CLOUD){
+    h+='<section class="card" id="account"><h3 class="h">Account &amp; sync</h3>';
+    if(!auth)h+='<p class="hint">Sign in to keep your log in the cloud. It stays in sync between this app, Safari and any new phone, and still works offline at the gym.</p><form class="signin" data-form="signin"><input id="f-email" class="field" type="email" inputmode="email" autocomplete="username" autocapitalize="off" placeholder="Email" aria-label="Email"><input id="f-pass" class="field" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password"><button class="btn" type="submit">Sign in</button></form>';
+    else h+='<p class="hint">Signed in as <b>'+esc(auth.email||'you')+'</b>. Changes save to this phone straight away and sync to the cloud when you’re online.'+(sync.at?' Last synced '+esc(new Date(sync.at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))+'.':'')+'</p><div class="datarow"><button type="button" class="btn secondary" data-act="syncNow">Sync now</button><button type="button" class="btn secondary" data-act="signOut">Sign out</button></div>';
+    h+='</section>';
+  }
+  h+='<section class="card" id="your-data"><h3 class="h">'+(auth?'Backup file':'Your data')+'</h3><p class="hint">'+(auth?'Optional, since your log is in the cloud. ':'Your workouts and measurements are saved only on this phone. Keep a backup file in Files or iCloud Drive so nothing is lost if you delete the app or change phones. ')+'Last backup: '+esc(ago(S.lastBackup))+'.</p><div class="datarow"><button type="button" class="btn" data-act="backup">↓ Back up</button><button type="button" class="btn secondary" data-act="restore">Restore from backup</button></div></section>';
   return h;
 }
 function bodySorted(){return S.body.entries.slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0;});}
@@ -317,7 +402,8 @@ function inIOSSafari(){
   return ios&&!standalone;
 }
 function safariNote(){
-  if(!inIOSSafari())return '';
+  if(!inIOSSafari()||auth)return '';
+  if(CLOUD)return '<div class="nudge"><span>You opened this in Safari, which keeps its own separate data. Sign in on the Machines tab to load your log here, or open <b>Workout Log</b> from your home screen.</span><button type="button" class="btn secondary" data-act="machines">Sign in</button></div>';
   return '<div class="nudge"><span>You opened this in Safari, which keeps its own separate data, so your log won\u2019t show here. Open <b>Workout Log</b> from your home screen instead. Not installed yet? Tap Share \u2192 Add to Home Screen.</span></div>';
 }
 function render(){
@@ -339,6 +425,9 @@ root.addEventListener('click',function(ev){
   if(a==='home')return go('list');
   if(a==='machines')return go('machines');
   if(a==='body')return go('body');
+  if(a==='syncTap'){if(CLOUD&&!auth){go('machines');var ac=document.getElementById('account');if(ac)ac.scrollIntoView({block:'start'});}else if(auth)syncNow();return;}
+  if(a==='syncNow'){syncNow();return;}
+  if(a==='signOut'){signOut();return;}
   if(a==='backup'){backup();return;}
   if(a==='restore'){fileIn.click();return;}
   if(a==='toggleBody'){var bo=bodyOpenId();ui.bodyOpen=(bo===b.dataset.bid)?null:b.dataset.bid;render();var bel=document.getElementById('b-'+b.dataset.bid);if(bel&&ui.bodyOpen)bel.scrollIntoView({block:'nearest'});return;}
@@ -428,7 +517,9 @@ root.addEventListener('input',function(ev){var t=ev.target;if(t.tagName==='SELEC
 root.addEventListener('change',function(ev){applyField(ev.target,true);});
 root.addEventListener('submit',function(ev){
   ev.preventDefault();
-  var fm=ev.target, k=fm.dataset.form, inp=fm.querySelector('input'), v=(inp.value||'').trim(); if(!v)return;
+  var fm=ev.target, k=fm.dataset.form;
+  if(k==='signin'){doSignIn(fm);return;}
+  var inp=fm.querySelector('input'), v=(inp.value||'').trim(); if(!v)return;
   if(k==='custom'){
     var s=cur(); if(!s)return; var sp=splitById(s.splitId), chk=document.getElementById('f-savelib');
     if(sp&&chk&&chk.checked&&!sp.machines.some(function(m){return m.toLowerCase()===v.toLowerCase();}))sp.machines.push(v);
@@ -441,6 +532,7 @@ root.addEventListener('submit',function(ev){
 /* ---------- start ---------- */
 readHash();
 render();
+if(auth)syncNow();
 setTimeout(function(){loadXLSX().catch(function(){});},1500);
 if('serviceWorker' in navigator&&location.protocol!=='file:'){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}
 })();

@@ -41,6 +41,12 @@ The app needs an `https://` address. Both options below are free.
 1. In the Claude version of your Workout Log, go to **Machines → Back up your data → ↓ Backup file (.json)** and save the file to Files.
 2. Open the **installed** app (from the home screen icon, not Safari: the two keep separate storage), go to **Machines → Your data → Restore from backup** and pick the file.
 
+## Cloud sync (Supabase)
+
+If `config.js` has a Supabase project URL and anon/publishable key, the Machines tab shows **Account & sync**. Sign in once in each place you use the app (home screen app, Safari, a new phone) and they all show the same log. Changes save to the phone instantly and upload when you're online; when the app opens it downloads anything newer. If the same log is edited in two places while offline, the most recent save wins.
+
+The database needs one table, `workout_logs` (`user_id` uuid primary key → `auth.users`, `data` jsonb, `updated_at` timestamptz), with row-level security so each user can only read and write their own row.
+
 ## Keep your data safe
 
 Data is stored on the phone only. Tap **↓ Back up** (Machines tab) every week or two and keep the file in iCloud Drive. The app reminds you on the Workouts tab if it's been more than 14 days. Deleting the home screen app deletes its data, so back up first.

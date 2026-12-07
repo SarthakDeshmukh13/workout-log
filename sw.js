@@ -1,8 +1,8 @@
 /* Offline support: the app's own files are cached on install; fonts are cached the first time they load.
    Bump VERSION whenever you change any file so phones pick up the update. */
-var VERSION = 'wl-v2';
+var VERSION = 'wl-v3';
 var APP_FILES = [
-  './', 'index.html', 'app.js', 'styles.css', 'manifest.webmanifest',
+  './', 'index.html', 'app.js', 'config.js', 'styles.css', 'manifest.webmanifest',
   'vendor/xlsx.full.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'
 ];

@@ -190,3 +190,5 @@ body{overscroll-behavior-y:none}
 .toast{bottom:calc(20px + env(safe-area-inset-bottom))}
 .entries,.blist,.wlist{grid-template-columns:minmax(0,1fr)}
 .entries>*,.blist>*,.wlist>*{min-width:0}
+.signin{display:grid;gap:8px;margin-top:12px}
+.signin .btn{justify-self:start}
