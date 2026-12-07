@@ -311,8 +311,17 @@ function viewBody(){
   h+='</div>';
   return h;
 }
+function inIOSSafari(){
+  var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  var standalone=navigator.standalone===true||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
+  return ios&&!standalone;
+}
+function safariNote(){
+  if(!inIOSSafari())return '';
+  return '<div class="nudge"><span>You opened this in Safari, which keeps its own separate data, so your log won\u2019t show here. Open <b>Workout Log</b> from your home screen instead. Not installed yet? Tap Share \u2192 Add to Home Screen.</span></div>';
+}
 function render(){
-  var body=ui.view==='session'?viewSession():ui.view==='machines'?viewMachines():ui.view==='body'?viewBody():viewList();
+  var body=safariNote()+(ui.view==='session'?viewSession():ui.view==='machines'?viewMachines():ui.view==='body'?viewBody():viewList());
   root.innerHTML=header()+'<main class="wrap">'+body+'</main>';
   renderStatus();
 }

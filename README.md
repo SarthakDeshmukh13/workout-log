@@ -51,4 +51,8 @@ Replace the changed files on Netlify/GitHub, and change `VERSION` at the top of 
 
 ## Opening it automatically when a workout starts
 
-Use the same Shortcuts automation as before, but in the **Open URLs** action put your new link instead of the Claude link.
+In your Shortcuts automation, the **Open URLs** action should open:
+
+`webapp://sarthakdeshmukh13.github.io/workout-log/`
+
+Use `webapp://`, not `https://`. An `https://` link opens Safari, which keeps its own separate storage on iPhone, so your log looks empty there. The `webapp://` link opens the installed home screen app (iOS 16.4 or later). Apple doesn't document this scheme, so it could change in a future iOS update.
