@@ -1,6 +1,6 @@
 /* Offline support: the app's own files are cached on install; fonts are cached the first time they load.
    Bump VERSION whenever you change any file so phones pick up the update. */
-var VERSION = 'wl-v3';
+var VERSION = 'wl-v4';
 var APP_FILES = [
   './', 'index.html', 'app.js', 'config.js', 'styles.css', 'manifest.webmanifest',
   'vendor/xlsx.full.min.js',

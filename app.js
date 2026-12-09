@@ -138,7 +138,7 @@ function syncNow(){
       if(!cloud.lastBackup)cloud.lastBackup=S.lastBackup;
       S=cloud; persistLocal(); if(ui.sid&&!cur()){ui.view='list';ui.sid=null;} render();
     }else if(!cloud||ls>cs){return pushCloud();}
-  }).then(function(){setSync(sync.again?'pending':'ok');},function(err){setSync(navigator.onLine===false||!err.status?'offline':'error');try{console.warn('sync failed',err);}catch(e){}})
+  }).then(function(){setSync(sync.again?'pending':'ok');},function(err){setSync(navigator.onLine===false||!err.status?'offline':'error');try{console.warn('sync failed',err);}catch(e){}if(err.status&&Date.now()-(sync.errToast||0)>60000){sync.errToast=Date.now();showToast('Sync failed: '+String(err.message||'error').slice(0,140),null);}})
   .then(function(){sync.busy=false;if(sync.again){sync.again=false;sync.timer=setTimeout(syncNow,1500);}});
 }
 function schedulePush(){if(!CLOUD||!auth)return;clearTimeout(sync.timer);sync.state='pending';sync.timer=setTimeout(syncNow,1500);}
