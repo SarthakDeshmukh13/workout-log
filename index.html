@@ -23,6 +23,34 @@
 <div id="root"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <input type="file" id="restore-file" class="sr-only" accept=".json,application/json" tabindex="-1" aria-hidden="true">
+<script>
+/* Rescue screen: if the app fails to start, show what went wrong and a repair button instead of a blank page. */
+(function(){
+  var errs=[];
+  function started(){var r=document.getElementById('root');return !!(r&&r.querySelector('.tabs'));}
+  function show(){
+    if(started()||document.getElementById('rescue'))return;
+    var d=document.createElement('div');d.id='rescue';
+    d.setAttribute('style','padding:24px 20px;padding-top:calc(24px + env(safe-area-inset-top));font:16px/1.45 -apple-system,system-ui,sans-serif;color:#eceef2;background:#101215;min-height:100vh');
+    d.innerHTML='<h1 style="font-size:22px;margin:0 0 8px">Workout Log didn\u2019t start</h1><p style="margin:0 0 14px;color:#9aa2b0">Your log is still saved on this phone. Tap Repair app: it clears the app\u2019s downloaded files (not your data) and reloads.</p>'+
+      '<button id="rescue-repair" style="font:inherit;font-weight:600;background:#ff6b42;color:#16110f;border:0;border-radius:8px;padding:10px 16px;margin-right:8px">Repair app</button>'+
+      '<button id="rescue-reload" style="font:inherit;background:#22262c;color:#eceef2;border:1px solid #2c3139;border-radius:8px;padding:10px 16px">Reload</button>'+
+      '<p style="margin:18px 0 4px;color:#9aa2b0;font-size:13px">Details for support:</p><pre id="rescue-log" style="white-space:pre-wrap;font-size:12px;color:#9aa2b0;margin:0"></pre>';
+    document.body.appendChild(d);
+    document.getElementById('rescue-log').textContent=(errs.join('\n')||'The app did not finish loading.')+'\n'+navigator.userAgent;
+    document.getElementById('rescue-reload').onclick=function(){location.reload();};
+    document.getElementById('rescue-repair').onclick=function(){
+      this.textContent='Repairing\u2026';
+      var sw=navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.unregister();}));}):Promise.resolve();
+      sw.then(function(){return window.caches?caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k);}));}):null;})
+        .catch(function(){}).then(function(){location.replace(location.pathname+'?r='+Date.now());});
+    };
+  }
+  window.addEventListener('error',function(e){if(e&&e.message)errs.push(e.message+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''));setTimeout(show,300);});
+  window.addEventListener('unhandledrejection',function(e){errs.push('Promise: '+(e.reason&&e.reason.message||e.reason));});
+  setTimeout(show,6000);
+})();
+</script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>
