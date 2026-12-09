@@ -125,6 +125,18 @@ function pullCloud(){return api('GET','/rest/v1/workout_logs?select=data&user_id
 function pushCloud(){return api('POST','/rest/v1/workout_logs',{user_id:auth.uid,data:S,updated_at:new Date().toISOString()},{'Prefer':'resolution=merge-duplicates,return=minimal'});}
 function editing(){var ae=document.activeElement;return !!(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&root.contains(ae));}
 function setSync(st){sync.state=st;if(st==='ok')sync.at=Date.now();renderStatus();}
+function hasData(o){return o.sessions.length+o.body.entries.length;}
+/* First sync on a device: never overwrite; keep the side with more workouts and add anything missing from the other. */
+function mergeStates(a,b){
+  var base=a.sessions.length!==b.sessions.length?(a.sessions.length>b.sessions.length?a:b):((a.savedAt||0)>=(b.savedAt||0)?a:b);
+  var other=base===a?b:a; base=JSON.parse(JSON.stringify(base));
+  function addMissing(into,from){var ids={};into.forEach(function(x){ids[x.id]=1;});from.forEach(function(x){if(!ids[x.id])into.push(JSON.parse(JSON.stringify(x)));});}
+  addMissing(base.sessions,other.sessions); addMissing(base.body.entries,other.body.entries);
+  if(hasData(other))addMissing(base.splits,other.splits);
+  base.lastBackup=Math.max(a.lastBackup||0,b.lastBackup||0); base.savedAt=Date.now();
+  return base;
+}
+function syncedKey(){return 'workout-log-synced-'+(auth&&auth.uid);}
 function syncNow(){
   if(!CLOUD||!auth)return Promise.resolve();
   clearTimeout(sync.timer);
@@ -132,7 +144,13 @@ function syncNow(){
   if(sync.busy){sync.again=true;return Promise.resolve();}
   sync.busy=true; setSync('syncing');
   return pullCloud().then(function(raw){
-    var cloud=normalize(raw), cs=cloud?(cloud.savedAt||0):-1, ls=S.savedAt||0;
+    var cloud=normalize(raw), cs=cloud?(cloud.savedAt||0):-1, ls=S.savedAt||0, first=false;
+    try{first=!localStorage.getItem(syncedKey());}catch(e){}
+    if(first){
+      if(editing()||dragging){sync.again=true;return;}
+      if(cloud){S=mergeStates(S,cloud);persistLocal();if(ui.sid&&!cur()){ui.view='list';ui.sid=null;}render();}
+      return pushCloud().then(function(){try{localStorage.setItem(syncedKey(),'1');}catch(e){}});
+    }
     if(cloud&&cs>ls){
       if(editing()||dragging){sync.again=true;return;}
       if(!cloud.lastBackup)cloud.lastBackup=S.lastBackup;
